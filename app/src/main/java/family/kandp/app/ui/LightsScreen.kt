@@ -136,7 +136,7 @@ fun LightsContent(
             Text(name, color = K.text2, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             lights.chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { LightTile(it, Modifier.weight(1f), onToggle, onSelect) }
+                    row.forEach { LightTile(it, loading, Modifier.weight(1f), onToggle, onSelect) }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
@@ -182,7 +182,7 @@ private fun AdjustCard(light: LightUi, onBrightness: (String, Int) -> Unit, onCo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LightTile(l: LightUi, modifier: Modifier, onToggle: (String) -> Unit, onSelect: (String) -> Unit) {
+private fun LightTile(l: LightUi, loading: Boolean, modifier: Modifier, onToggle: (String) -> Unit, onSelect: (String) -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     val on = l.on
     Column(
@@ -200,7 +200,7 @@ private fun LightTile(l: LightUi, modifier: Modifier, onToggle: (String) -> Unit
                 onLongClick = { onSelect(l.id) },
             )
             .semantics(mergeDescendants = true) {
-                stateDescription = when { !l.available -> "Unavailable"; on -> "On"; else -> "Off" }
+                stateDescription = when { loading -> "Loading"; !l.available -> "Unavailable"; on -> "On"; else -> "Off" }
             }
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -214,6 +214,7 @@ private fun LightTile(l: LightUi, modifier: Modifier, onToggle: (String) -> Unit
         Text(l.name, color = K.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             when {
+                loading -> "…"
                 !l.available -> "Unavailable"
                 on -> l.pct?.let { "$it%" } ?: "On"
                 else -> "Off"
