@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -32,6 +33,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,6 +46,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 
 sealed interface Conn {
     data object Idle : Conn
@@ -61,7 +65,7 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         .readTimeout(15, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
-    private val probe = http.newBuilder().callTimeout(2500, TimeUnit.MILLISECONDS).build()
+    private val probe = http.newBuilder().callTimeout(4000, TimeUnit.MILLISECONDS).build()
     private val store = SecureStore(context)
     private val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
     private val tracked = HouseConfig.allLightIds.toSet()
@@ -180,14 +184,18 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         return access
     }
 
-    private suspend fun pickBase(): String? = withContext(Dispatchers.IO) {
-        HouseConfig.haUrls.firstOrNull { url ->
-            try {
-                probe.newCall(Request.Builder().url("$url/api/").build()).execute().use { it.code == 200 || it.code == 401 }
-            } catch (e: IOException) {
-                false
-            }
-        }
+    private suspend fun pickBase(): String? =
+        chooseBase(HouseConfig.HA_HOME, HouseConfig.HA_TAILSCALE, reachable = ::reachable)
+
+    /** True if Home Assistant answers there. Sends no login details. */
+    private suspend fun reachable(url: String): Boolean = suspendCancellableCoroutine { cont ->
+        val call = probe.newCall(Request.Builder().url("$url/api/").build())
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = cont.resume(false)
+            override fun onResponse(call: Call, response: Response) =
+                response.use { cont.resume(it.code == 200 || it.code == 401) }
+        })
     }
 
     // ---- connection ----

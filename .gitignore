@@ -17,3 +17,5 @@ local.properties
 keystore.properties
 secrets.properties
 google-services.json
+
+__pycache__/

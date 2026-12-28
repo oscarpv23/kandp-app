@@ -106,7 +106,7 @@ fun LightsContent(
     onColor: (String, Color) -> Unit,
     onAllOff: () -> Unit,
 ) {
-    val onCount = groups.sumOf { g -> g.second.count { it.on } }
+    val onCount = groups.sumOf { g -> g.second.count { it.on && it.id in HouseConfig.countedLightIds } }
     Page(
         kicker = when {
             loading -> "Loading…"

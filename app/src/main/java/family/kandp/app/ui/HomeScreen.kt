@@ -3,6 +3,7 @@ package family.kandp.app.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import family.kandp.app.HouseConfig
 import family.kandp.app.ha.Conn
 import family.kandp.app.ha.HomeAssistant
 import java.time.LocalDateTime
@@ -14,7 +15,7 @@ fun HomeRoute(ha: HomeAssistant, onOpen: (Tab) -> Unit) {
     val conn by ha.conn.collectAsStateWithLifecycle()
     HomeContent(
         now = LocalDateTime.now(),
-        lightsOn = lights.values.count { it.on },
+        lightsOn = lights.values.count { it.on && it.id in HouseConfig.countedLightIds },
         connected = conn == Conn.Connected,
         onOpen = onOpen,
     )
