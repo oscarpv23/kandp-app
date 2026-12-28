@@ -7,6 +7,7 @@ import family.kandp.app.care.RepeatUnit
 import family.kandp.app.care.bucket
 import family.kandp.app.care.describe
 import family.kandp.app.care.nextReminder
+import family.kandp.app.care.niceDate
 import family.kandp.app.care.parseTask
 import family.kandp.app.care.reminderFor
 import family.kandp.app.care.starterTasks
@@ -68,6 +69,13 @@ class CareTest {
         assertEquals(Bucket.WEEK, bibs("2027-10-31").bucket(d("2027-10-24")))
         assertEquals(Bucket.START, bibs("2027-10-31").bucket(d("2027-09-26")))
         assertEquals(Bucket.LATER, bibs("2027-10-31").bucket(d("2027-09-25")))
+    }
+
+    @Test fun datesInAnotherYearSaySo() {
+        assertEquals("Oct 20, 2026", niceDate(d("2026-10-20"), d("2027-10-01")))
+        assertEquals("Dec 20", niceDate(d("2026-12-20"), d("2027-01-03")))
+        assertEquals("Apr 15", niceDate(d("2027-04-15"), d("2026-12-28")))
+        assertEquals("Oct 31, 2027", niceDate(d("2027-10-31"), d("2026-12-28")))
     }
 
     // Reminders

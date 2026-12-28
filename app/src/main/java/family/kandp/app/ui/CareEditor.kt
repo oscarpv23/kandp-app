@@ -1,10 +1,10 @@
 package family.kandp.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -72,7 +71,7 @@ fun CareEditor(
             if (ok) onClose()
         }
     }
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
         Box(Modifier.fillMaxSize().background(K.bg).safeDrawingPadding()) {
             EditorContent(
                 task = task, today = today, enabled = connected && !busy,
@@ -120,7 +119,7 @@ fun EditorContent(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val due = dueDay?.let(LocalDate::ofEpochDay)
 
-    Page(if (task == null) "New" else "Edit", if (task == null) "Add a job" else "Job", action = {
+    Page("Home care", if (task == null) "New job" else "Edit job", action = {
         TextButton(onClick = onClose) { Text("Close", color = K.blue) }
     }) {
         if (message != null) Text(message, color = K.coralText, fontSize = 14.sp)
@@ -152,11 +151,8 @@ fun EditorContent(
             }
         }
         if (mode != 0) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NumberField("Every", every, 3) { every = it }
+            NumberField("Every", every, 3) { every = it }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RepeatUnit.entries.forEach { u ->
                     FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u.word + "s") })
                 }

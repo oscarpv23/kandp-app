@@ -133,7 +133,7 @@ fun openTasks(tasks: List<CareTask>, today: LocalDate): Map<Bucket, List<CareTas
         .groupBy { it.bucket(today) }.toSortedMap()
 
 fun niceDate(d: LocalDate, today: LocalDate): String =
-    d.format(DateTimeFormatter.ofPattern(if (d.year == today.year || d < today.plusMonths(6)) "MMM d" else "MMM d, yyyy"))
+    d.format(DateTimeFormatter.ofPattern(if (d.year == today.year || d in today.minusMonths(6)..today.plusMonths(6)) "MMM d" else "MMM d, yyyy"))
 
 fun CareTask.whenText(today: LocalDate): String {
     val d = due ?: return repeat?.text?.replaceFirstChar(Char::uppercase) ?: "Any time"

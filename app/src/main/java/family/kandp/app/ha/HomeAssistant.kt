@@ -482,12 +482,17 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
     suspend fun careDelete(uid: String): Boolean = careService("remove_item") { put("item", uid) }
 
     /** Adds the starter jobs that aren't there yet, so it's safe to run again. */
-    fun careLoadStarter() = scope.launch {
-        fun pending(v: Boolean) { prefs.edit().putBoolean(STARTER, v).apply(); _starterPending.value = v }
-        val have = _care.value.orEmpty().map { it.title }.toSet()
-        pending(true)
-        if (starterTasks(LocalDate.now()).filter { it.title !in have }.all { careSave(it) }) pending(false)
+    fun careLoadStarter() {
+        if (starterJob?.isActive == true) return // a second tap must not add everything twice
+        starterJob = scope.launch {
+            val have = _care.value.orEmpty().map { it.title }.toSet()
+            prefs.edit().putBoolean(STARTER, true).apply()
+            val ok = starterTasks(LocalDate.now()).filter { it.title !in have }.all { careSave(it) }
+            prefs.edit().putBoolean(STARTER, !ok).apply()
+            _starterPending.value = !ok
+        }
     }
+    private var starterJob: Job? = null
 
     /** For the morning reminder: refresh over a connection that's already there. Never starts Tailscale. */
     suspend fun refreshCareQuietly() {
