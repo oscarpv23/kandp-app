@@ -32,5 +32,7 @@ object KIcons {
         "M5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z", "M7 7.5h.01M7 16.5h.01")
     val power = lineIcon("power", "M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0", width = 2f)
     val camera = lineIcon("camera", "M4 8h3l2-3h6l2 3h3v11H4z", "M8.5 13a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0")
+    val check = lineIcon("check", "m5 12 5 5L20 7", width = 2f)
+    val plus = lineIcon("plus", "M12 5v14M5 12h14", width = 2.2f)
     val chevron = lineIcon("chevron", "m9 6 6 6-6 6", width = 2f)
 }

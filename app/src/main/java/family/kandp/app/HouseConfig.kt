@@ -33,6 +33,9 @@ object HouseConfig {
     /** Groups repeat lights that have their own tile, so "N on" leaves them out. */
     val countedLightIds = lightGroups.flatMap { g -> g.lights.filterNot { it.isGroup }.map { it.id } }.toSet()
 
+    /** The "Home care" list (Local to-do) in Home Assistant. */
+    const val CARE_LIST = "todo.home_care"
+
     const val DOOR_CAMERA = "camera.front_door_fluent"
     val porchLights = listOf("light.h7076_2", "light.h7076")
 }

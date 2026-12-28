@@ -6,10 +6,15 @@ import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import family.kandp.app.HouseConfig
+import family.kandp.app.care.CareTask
+import family.kandp.app.care.describe
+import family.kandp.app.care.parseTasks
+import family.kandp.app.care.starterTasks
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,12 +41,15 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.io.IOException
+import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -78,6 +86,15 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
     val conn: StateFlow<Conn> = _conn
     private val _lights = MutableStateFlow<Map<String, Light>>(emptyMap())
     val lights: StateFlow<Map<String, Light>> = _lights
+    /** The home care list; starts with the copy saved on the phone. Null = never loaded. */
+    private val _care = MutableStateFlow(prefs.getString(CARE, null)?.let { saved ->
+        runCatching { parseTasks(Json.parseToJsonElement(saved) as JsonArray) }.getOrNull()
+    })
+    val care: StateFlow<List<CareTask>?> = _care
+    /** True when loading the starter list was interrupted, so it can be finished. */
+    private val _starterPending = MutableStateFlow(prefs.getBoolean(STARTER, false))
+    val starterPending: StateFlow<Boolean> = _starterPending
+
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice
 
@@ -174,6 +191,8 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         store.put(REFRESH, null)
         access = null
         _lights.value = emptyMap()
+        _care.value = null
+        prefs.edit().remove(CARE).apply()
         _signedIn.value = false
     }
 
@@ -319,6 +338,7 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
                     retryDelay = 2_000L
                     _conn.value = Conn.Connected
                     scope.launch { loadLights() }
+                    scope.launch { loadCare() }
                 }
                 "auth_invalid" -> {
                     access = null
@@ -332,6 +352,10 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
                         msg["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull ?: "Home Assistant error"))
                 }
                 "event" -> {
+                    (msg["event"]?.jsonObject?.get("items") as? JsonArray)?.let {
+                        scope.launch { careArrived(it) }
+                        return
+                    }
                     val newState = msg["event"]?.jsonObject?.get("data")?.jsonObject?.get("new_state") as? JsonObject ?: return
                     val light = parseLight(newState) ?: return
                     if (light.id in tracked) _lights.value = _lights.value + (light.id to light)
@@ -411,6 +435,83 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         lightService("turn_off", HouseConfig.allLightIds)
     }
 
+    // ---- home care (a to-do list in Home Assistant) ----
+
+    private suspend fun loadCare() {
+        try {
+            command { put("type", "todo/item/subscribe"); put("entity_id", HouseConfig.CARE_LIST) }
+        } catch (e: Exception) {
+            _notice.value = "Couldn't load home care: ${e.message}"
+        }
+    }
+
+    private suspend fun careArrived(items: JsonArray) {
+        val tasks = parseTasks(items)
+        _care.value = tasks
+        prefs.edit().putString(CARE, items.toString()).apply()
+        // Ticked off in Home Assistant itself: move repeating jobs to their next date.
+        tasks.filter { it.completed && it.repeat != null }.forEach { careSave(it.done(it.lastDone ?: LocalDate.now())) }
+    }
+
+    /** Runs in the app's own scope, so leaving the screen doesn't cut a save short. */
+    private suspend fun careService(service: String, data: JsonObjectBuilder.() -> Unit): Boolean = scope.async {
+        try {
+            command {
+                put("type", "call_service"); put("domain", "todo"); put("service", service)
+                putJsonObject("target") { put("entity_id", HouseConfig.CARE_LIST) }
+                putJsonObject("service_data", data)
+            }
+            true
+        } catch (e: Exception) {
+            _notice.value = "That wasn't saved: ${e.message}"
+            false
+        }
+    }.await()
+
+    /** Adds the job, or updates it if Home Assistant already has it. */
+    suspend fun careSave(t: CareTask): Boolean = careService(if (t.uid == null) "add_item" else "update_item") {
+        put("item", t.uid ?: t.title)
+        if (t.uid != null) {
+            put("rename", t.title)
+            put("status", if (t.completed) "completed" else "needs_action")
+        }
+        put("due_date", t.due?.toString())
+        put("description", t.describe().ifEmpty { null })
+    }
+
+    suspend fun careDelete(uid: String): Boolean = careService("remove_item") { put("item", uid) }
+
+    /** Adds the starter jobs that aren't there yet, so it's safe to run again. */
+    fun careLoadStarter() = scope.launch {
+        fun pending(v: Boolean) { prefs.edit().putBoolean(STARTER, v).apply(); _starterPending.value = v }
+        val have = _care.value.orEmpty().map { it.title }.toSet()
+        pending(true)
+        if (starterTasks(LocalDate.now()).filter { it.title !in have }.all { careSave(it) }) pending(false)
+    }
+
+    /** For the morning reminder: refresh over a connection that's already there. Never starts Tailscale. */
+    suspend fun refreshCareQuietly() {
+        if (!_signedIn.value || ws != null) return
+        val base = when (chooseRoute(tailscale.netState())) {
+            Route.HOME -> HouseConfig.HA_HOME
+            Route.TAILSCALE, Route.EITHER -> HouseConfig.HA_TAILSCALE
+            else -> return
+        }
+        val token = accessToken(base) ?: return
+        val body = buildJsonObject { put("entity_id", HouseConfig.CARE_LIST) }.toString()
+            .toRequestBody("application/json".toMediaType())
+        val items = withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url("$base/api/services/todo/get_items?return_response")
+                .header("Authorization", "Bearer $token").post(body).build()).execute().use { r ->
+                if (!r.isSuccessful) return@use null
+                val all = Json.parseToJsonElement(r.body!!.string()).jsonObject["service_response"]?.jsonObject
+                all?.get(HouseConfig.CARE_LIST)?.jsonObject?.get("items") as? JsonArray
+            }
+        } ?: return
+        _care.value = parseTasks(items)
+        prefs.edit().putString(CARE, items.toString()).apply()
+    }
+
     // ---- camera ----
 
     suspend fun snapshot(): ImageBitmap? {
@@ -436,5 +537,9 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         return if (path.startsWith("http")) path else baseUrl + path
     }
 
-    private companion object { const val REFRESH = "refresh_token" }
+    private companion object {
+        const val REFRESH = "refresh_token"
+        const val CARE = "care_items"
+        const val STARTER = "care_starter_pending"
+    }
 }
