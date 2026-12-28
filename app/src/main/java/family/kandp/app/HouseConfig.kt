@@ -6,6 +6,10 @@ object HouseConfig {
     const val HA_HOME = "http://10.0.1.3:8123"
     const val HA_TAILSCALE = "http://100.105.100.9:8123"
 
+    /** How the app recognises the house Wi-Fi (no location permission needed). */
+    const val HOME_GATEWAY = "10.0.1.1"
+    val HOME_DNS = listOf("10.0.1.2", "10.0.1.3")
+
     /** Home Assistant checks this page for the app's return address (kandp://auth). File: docs/ha/kandp-auth.html */
     const val CLIENT_ID = "http://10.0.1.3:8123/local/kandp-auth.html"
     const val REDIRECT_URI = "kandp://auth"

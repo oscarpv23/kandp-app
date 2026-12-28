@@ -52,6 +52,8 @@ class ScreensTest {
 
     @Test fun signIn() = shot("1-sign-in") { SignInScreen(onSignIn = {}, notice = null) }
 
+    @Test fun signInBusy() = shot("6-sign-in-busy") { SignInScreen(onSignIn = {}, notice = null, busy = "Turning on Tailscale…") }
+
     @Test fun home() = shot("2-home") {
         AppShell(Tab.Home, {}, null) { HomeContent(LocalDateTime.of(2026, 12, 26, 18, 30), 4, true) {} }
     }
@@ -64,7 +66,7 @@ class ScreensTest {
     }
 
     @Test fun lightsReconnecting() = shot("4-lights-reconnecting") {
-        AppShell(Tab.Lights, {}, "Can't reach Home Assistant. At home, check Wi-Fi; away, turn on Tailscale.") {
+        AppShell(Tab.Lights, {}, "Tailscale is off. Open it and connect.", onOpenTailscale = {}) {
             LightsContent(lightUiGroups(emptyMap()), null, true, {}, {}, { _, _ -> }, { _, _ -> }, {})
         }
     }

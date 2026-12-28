@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,7 @@ fun AppShell(
     onTab: (Tab) -> Unit,
     status: String?,
     snackbar: SnackbarHostState = SnackbarHostState(),
+    onOpenTailscale: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
@@ -80,11 +82,20 @@ fun AppShell(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (status != null) {
-                Text(
-                    status,
-                    color = K.text2, fontSize = 12.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().background(K.surface2).padding(vertical = 8.dp, horizontal = 16.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().background(K.surface2).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        status,
+                        color = K.text2, fontSize = 13.sp,
+                        textAlign = if (onOpenTailscale == null) TextAlign.Center else TextAlign.Start,
+                        modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                    )
+                    if (onOpenTailscale != null) {
+                        TextButton(onClick = onOpenTailscale) { Text("Open Tailscale", color = K.blue, fontSize = 13.sp) }
+                    }
+                }
             }
             Box(Modifier.weight(1f)) { content() }
         }
@@ -137,7 +148,12 @@ fun Dot(color: Color, size: Int = 10) {
 }
 
 @Composable
-fun SignInScreen(onSignIn: () -> Unit, notice: String?) {
+fun SignInScreen(
+    onSignIn: () -> Unit,
+    notice: String?,
+    busy: String? = null,
+    onOpenTailscale: (() -> Unit)? = null,
+) {
     Column(
         Modifier.fillMaxSize().background(K.bg).padding(28.dp),
         verticalArrangement = Arrangement.Center,
@@ -149,18 +165,22 @@ fun SignInScreen(onSignIn: () -> Unit, notice: String?) {
         Spacer(Modifier.height(28.dp))
         Button(
             onClick = onSignIn,
+            enabled = busy == null,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = K.blue, contentColor = K.bg),
+            colors = ButtonDefaults.buttonColors(containerColor = K.blue, contentColor = K.bg, disabledContainerColor = K.surface2, disabledContentColor = K.text2),
             shape = RoundedCornerShape(16.dp),
-        ) { Text("Sign in with Home Assistant", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+        ) { Text(busy ?: "Sign in with Home Assistant", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         Spacer(Modifier.height(12.dp))
         Text(
-            "Uses your own Home Assistant login. Works at home, or anywhere with Tailscale on.",
+            "Uses your own Home Assistant login. Away from home it turns on Tailscale while you use it.",
             color = K.muted, fontSize = 13.sp,
         )
         if (notice != null) {
             Spacer(Modifier.height(16.dp))
             Text(notice, color = K.coralText, fontSize = 14.sp)
+            if (onOpenTailscale != null) {
+                TextButton(onClick = onOpenTailscale) { Text("Open Tailscale", color = K.blue) }
+            }
         }
     }
 }

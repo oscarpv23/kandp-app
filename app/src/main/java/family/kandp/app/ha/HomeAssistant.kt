@@ -51,8 +51,9 @@ import kotlin.coroutines.resume
 sealed interface Conn {
     data object Idle : Conn
     data object Connecting : Conn
+    data object StartingTailscale : Conn
     data object Connected : Conn
-    data class Problem(val message: String) : Conn
+    data class Problem(val message: String, val offerTailscale: Boolean = false) : Conn
 }
 
 /**
@@ -67,6 +68,7 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         .build()
     private val probe = http.newBuilder().callTimeout(4000, TimeUnit.MILLISECONDS).build()
     private val store = SecureStore(context)
+    private val tailscale = Tailscale(context)
     private val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
     private val tracked = HouseConfig.allLightIds.toSet()
 
@@ -86,6 +88,9 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
     @Volatile private var wanted = false
     private var retryJob: Job? = null
     private var retryDelay = 2_000L
+    private var connecting = false
+    private var askedTailscale = false
+    private var askedTailscaleAt = 0L
     private val nextId = AtomicInteger(10)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<JsonElement?>>()
 
@@ -93,6 +98,9 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
 
     fun start() {
         wanted = true
+        Tailscale.inUse = true
+        tailscale.keepConnected()
+        if (System.currentTimeMillis() - askedTailscaleAt > 60_000) askedTailscale = false
         if (_signedIn.value) scope.launch { connect() }
     }
 
@@ -101,19 +109,32 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         retryJob?.cancel()
         ws?.close(1000, null)
         ws = null
+        baseUrl = null
         _conn.value = Conn.Idle
+        Tailscale.inUse = false
+        // The login page opens in the browser, so give sign-in more time before turning Tailscale off.
+        tailscale.disconnectLater(if (prefs.contains("oauth_state")) 10 else 2)
     }
+
+    fun openTailscale() = tailscale.open()
 
     fun clearNotice() { _notice.value = null }
 
     // ---- sign-in ----
 
-    /** Returns the login page to open, or null (with a notice) when HA can't be reached. */
+    /** Returns the login page to open, or null (with conn = Problem) when HA can't be reached. */
     suspend fun beginSignIn(): Uri? {
-        val base = pickBase() ?: run {
-            _notice.value = "Can't reach Home Assistant. At home, check Wi-Fi; away, turn on Tailscale."
-            return null
+        if (connecting) return null
+        connecting = true
+        _notice.value = null
+        _conn.value = Conn.Connecting
+        val base = try {
+            pickBase()
+        } finally { // also when the screen is rebuilt midway, such as unfolding the phone
+            connecting = false
+            if (_conn.value !is Conn.Problem) _conn.value = Conn.Idle
         }
+        if (base == null) return null
         val state = UUID.randomUUID().toString()
         prefs.edit().putString("oauth_state", state).putString("oauth_base", base).apply()
         return Uri.parse(authorizeUrl(base, HouseConfig.CLIENT_ID, HouseConfig.REDIRECT_URI, state))
@@ -184,8 +205,49 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         return access
     }
 
-    private suspend fun pickBase(): String? =
-        chooseBase(HouseConfig.HA_HOME, HouseConfig.HA_TAILSCALE, reachable = ::reachable)
+    /** Finds a working address, turning Tailscale on if needed. On failure, conn says what's wrong. */
+    private suspend fun pickBase(): String? {
+        val home = HouseConfig.HA_HOME
+        val ts = HouseConfig.HA_TAILSCALE
+        fun fail(message: String, offer: Boolean = false): String? {
+            _conn.value = Conn.Problem(message, offer)
+            return null
+        }
+        return when (chooseRoute(tailscale.netState())) {
+            Route.EITHER -> chooseBase(home, ts, reachable = ::reachable)
+                ?: fail("Home Assistant isn't answering. Retrying…")
+            Route.HOME -> home.takeIf { reachable(it) } ?: fail("Home Assistant isn't answering. Retrying…")
+            Route.TAILSCALE -> ts.takeIf { reachable(it) || reachable(it) }
+                ?: fail("Tailscale is on, but the house isn't answering. Retrying…")
+            Route.OFFLINE -> fail("No internet connection.")
+            Route.OTHER_VPN -> fail("Another VPN is on, so Tailscale can't start by itself.", offer = tailscale.installed)
+            Route.START_TAILSCALE -> when {
+                !tailscale.installed -> fail("Away from home, K&P needs the Tailscale app.")
+                !startTailscale() -> fail("Tailscale is off. Open it and connect.", offer = true)
+                else -> ts.takeIf { reachable(it) || reachable(it) }
+                    ?: fail("Tailscale is on, but the house isn't answering. Retrying…")
+            }
+        }
+    }
+
+    /**
+     * Asks Tailscale to connect and waits for it to come up. Asks only once per visit to the app
+     * unless it worked, since a signed-out Tailscale opens itself on top of K&P.
+     */
+    private suspend fun startTailscale(): Boolean {
+        val now = System.currentTimeMillis()
+        if (askedTailscale || now - askedTailscaleAt < 60_000) return false
+        askedTailscale = true
+        askedTailscaleAt = now
+        _conn.value = Conn.StartingTailscale
+        tailscale.connect()
+        repeat(30) {
+            delay(500)
+            if (tailscale.netState().tailscale) { askedTailscale = false; return true }
+        }
+        if (Tailscale.inUse) tailscale.gaveUp()
+        return false
+    }
 
     /** True if Home Assistant answers there. Sends no login details. */
     private suspend fun reachable(url: String): Boolean = suspendCancellableCoroutine { cont ->
@@ -201,11 +263,17 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
     // ---- connection ----
 
     private suspend fun connect() {
-        if (!wanted || ws != null || !_signedIn.value) return
+        if (connecting || !wanted || ws != null || !_signedIn.value) return
+        connecting = true
+        try { open() } finally { connecting = false }
+    }
+
+    private suspend fun open() {
         _conn.value = Conn.Connecting
         val base = pickBase()
+        if (!wanted) return
         if (base == null) {
-            problem("Can't reach Home Assistant. At home, check Wi-Fi; away, turn on Tailscale.")
+            retryLater()
             return
         }
         baseUrl = base
@@ -220,11 +288,17 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
             _notice.value = "Your Home Assistant sign-in expired. Please sign in again."
             return
         }
+        if (!wanted) return
         ws = http.newWebSocket(Request.Builder().url(websocketUrl(base)).build(), Listener(token))
     }
 
     private fun problem(message: String) {
+        if (!wanted) return
         _conn.value = Conn.Problem(message)
+        retryLater()
+    }
+
+    private fun retryLater() {
         if (!wanted) return
         retryJob?.cancel()
         retryJob = scope.launch {
@@ -271,6 +345,7 @@ class HomeAssistant(context: Context, private val scope: CoroutineScope) {
         private fun closed(webSocket: WebSocket) {
             if (ws !== webSocket) return
             ws = null
+            baseUrl = null
             pending.values.forEach { it.completeExceptionally(IOException("Disconnected")) }
             pending.clear()
             scope.launch { if (wanted) problem("Lost the connection. Reconnecting…") }

@@ -74,7 +74,17 @@ fun KandpApp(ha: HomeAssistant, onSignIn: () -> Unit) {
     val notice by ha.notice.collectAsStateWithLifecycle()
 
     if (!signedIn) {
-        SignInScreen(onSignIn, notice)
+        val problem = conn as? Conn.Problem
+        SignInScreen(
+            onSignIn = onSignIn,
+            notice = problem?.message ?: notice,
+            busy = when (conn) {
+                Conn.StartingTailscale -> "Turning on Tailscale…"
+                Conn.Connecting -> "Connecting to the house…"
+                else -> null
+            },
+            onOpenTailscale = if (problem?.offerTailscale == true) ha::openTailscale else null,
+        )
         return
     }
 
@@ -85,10 +95,12 @@ fun KandpApp(ha: HomeAssistant, onSignIn: () -> Unit) {
     }
     val status = when (val c = conn) {
         is Conn.Problem -> c.message
-        Conn.Connecting -> "Connecting to Home Assistant…"
+        Conn.Connecting -> "Connecting to the house…"
+        Conn.StartingTailscale -> "Turning on Tailscale…"
         else -> null
     }
-    AppShell(tab, { tab = it }, status, snackbar) {
+    val openTailscale = if ((conn as? Conn.Problem)?.offerTailscale == true) ha::openTailscale else null
+    AppShell(tab, { tab = it }, status, snackbar, onOpenTailscale = openTailscale) {
         when (tab) {
             Tab.Home -> HomeRoute(ha) { tab = it }
             Tab.Lights -> LightsRoute(ha)
